@@ -205,8 +205,16 @@ subscribeForecastEvents() {
 
   connectedCallback() {
     super.connectedCallback();
-    if (!this.resizeInitialized) {
+    if (!this.resizeObserver) {
       this.delayedAttachResizeObserver();
+    }
+    // Re-subscribe after the card was detached and re-attached (e.g. view switch),
+    // otherwise forecast updates stop until a full page reload.
+    if (this._hass && this.weather && !this.forecastSubscriber) {
+      this.subscribeForecastEvents();
+    }
+    if (this.hasUpdated) {
+      this.requestUpdate();
     }
   }
 
@@ -221,7 +229,9 @@ subscribeForecastEvents() {
     super.disconnectedCallback();
     this.detachResizeObserver();
     if (this.forecastSubscriber) {
-      this.forecastSubscriber.then((unsub) => unsub());
+      const sub = this.forecastSubscriber;
+      this.forecastSubscriber = null;
+      Promise.resolve(sub).then((unsub) => unsub && unsub()).catch(() => {});
     }
   }
 
