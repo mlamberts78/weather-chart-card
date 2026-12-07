@@ -189,7 +189,7 @@ units:
 ```bash
 npm install
 npm run build   # lint + rollup, output in dist/
-npm start       # watch mode, serves dist/ on port 5000
+npm start       # watch mode, serves dist/ on port 5050
 ```
 
 To publish: bump `version` in `package.json`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The Release workflow builds and attaches `htrn-weather-chart-card.zip`.
