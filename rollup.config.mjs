@@ -1,8 +1,9 @@
-import resolve from 'rollup-plugin-node-resolve';
+import resolve from '@rollup/plugin-node-resolve';
+import terser from '@rollup/plugin-terser';
 import serve from 'rollup-plugin-serve';
 import copy from 'rollup-plugin-copy';
 
-const dev = process.env.ROLLUP_WATCH;
+const dev = !!process.env.ROLLUP_WATCH;
 
 const serveopts = {
   contentBase: ['./dist'],
@@ -18,18 +19,17 @@ export default {
   input: 'src/main.js',
   output: {
     file: 'dist/htrn-weather-chart-card.js',
-    format: 'cjs',
-    name: 'WeatherChartCard',
-    sourcemap: dev ? true : false,
+    format: 'es',
+    sourcemap: dev,
   },
   plugins: [
     resolve(),
-    dev && serve(serveopts),
     copy({
       targets: [
         { src: 'src/icons/*', dest: 'dist/icons' },
-        { src: 'src/icons2/*', dest: 'dist/icons2' }
-      ]
-    })
+        { src: 'src/icons2/*', dest: 'dist/icons2' },
+      ],
+    }),
+    ...(dev ? [serve(serveopts)] : [terser()]),
   ],
 };
