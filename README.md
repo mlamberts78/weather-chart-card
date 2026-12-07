@@ -3,7 +3,6 @@
 Setting number of forecasts to a high number will make the forecast area horiz. scrollable so many forcasts can be seen.   Useful for hourly forecasts.
 </h2>
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/fancygaphtrn/htrn-weather-chart-card?style=flat-square)](https://github.com/fancygaphtrn/htrn-weather-chart-card/releases/latest)
 ![GitHub downloads](https://img.shields.io/github/downloads/fancygaphtrn/htrn-weather-chart-card/total?style=flat-square)
 ![GitHub release (latest by SemVer including pre-releases)](https://img.shields.io/github/downloads/fancygaphtrn/htrn-weather-chart-card/latest/total)
