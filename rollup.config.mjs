@@ -8,7 +8,7 @@ const dev = !!process.env.ROLLUP_WATCH;
 const serveopts = {
   contentBase: ['./dist'],
   host: '0.0.0.0',
-  port: 5000,
+  port: Number(process.env.PORT) || 5050,
   allowCrossOrigin: true,
   headers: {
     'Access-Control-Allow-Origin': '*',
