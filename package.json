@@ -1,6 +1,6 @@
 {
   "name": "htrn-weather-chart-card",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Weather card with charts for Home Assistant Lovelace UI",
   "keywords": [
     "home-assistant",
@@ -21,14 +21,15 @@
     "relative-time": "^1.0.0"
   },
   "devDependencies": {
+    "@rollup/plugin-node-resolve": "^15.2.3",
+    "@rollup/plugin-terser": "^0.4.4",
     "eslint": "^8.56.0",
     "rollup": "^4.9.6",
     "rollup-plugin-copy": "^3.5.0",
-    "rollup-plugin-node-resolve": "^5.2.0",
     "rollup-plugin-serve": "^2.0.3"
   },
   "scripts": {
-    "start": "rollup -c rollup.config.dev.js --watch",
+    "start": "rollup -c --watch",
     "build": "npm run lint && npm run rollup",
     "lint": "eslint 'src/**/*.js'",
     "rollup": "rollup -c"
