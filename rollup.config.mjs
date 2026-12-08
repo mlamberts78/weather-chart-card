@@ -1,4 +1,4 @@
-import resolve from 'rollup-plugin-node-resolve';
+import { nodeResolve } from '@rollup/plugin-node-resolve';
 import terser from '@rollup/plugin-terser';
 import serve from 'rollup-plugin-serve';
 import copy from 'rollup-plugin-copy';
@@ -23,7 +23,7 @@ export default {
     sourcemap: dev,
   },
   plugins: [
-    resolve(),
+    nodeResolve(),
     copy({
       targets: [
         { src: 'src/icons/*', dest: 'dist/icons' },
