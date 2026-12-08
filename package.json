@@ -15,18 +15,18 @@
   "author": "Tod Price",
   "license": "MIT",
   "dependencies": {
-    "chart.js": "^4.4.1",
+    "chart.js": "^4.6.3",
     "chartjs-plugin-datalabels": "^2.2.0",
-    "lit": "^2.8.0",
-    "relative-time": "^1.0.0"
+    "lit": "^3.3.3",
+    "relative-time": "^2.2.1"
   },
   "devDependencies": {
-    "@rollup/plugin-node-resolve": "^15.3.1",
-    "@rollup/plugin-terser": "^0.4.4",
-    "eslint": "^8.56.0",
-    "rollup": "^4.9.6",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-terser": "^1.1.0",
+    "eslint": "^10.16.0",
+    "rollup": "^4.70.0",
     "rollup-plugin-copy": "^3.5.0",
-    "rollup-plugin-serve": "^2.0.3"
+    "rollup-plugin-serve": "^3.0.0"
   },
   "scripts": {
     "start": "rollup -c --watch",
