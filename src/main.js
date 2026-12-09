@@ -287,9 +287,10 @@ measureCard() {
   this.drawChart();
 }
 
-ll(str) {
-  const selectedLocale = this.config.locale || this.language || 'en';
-  return locale[selectedLocale][str] || locale.en[str] || str;
+ll(key) {
+  const lang = this.config.locale || this.language || 'en';
+  const dict = translations[lang] || translations[lang.split('-')[0]] || translations.en;
+  return dict[key] || translations.en[key] || key;
 }
 
 getCardSize() {
@@ -1269,7 +1270,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
 	  ` : ''}
           <div class="option1" @click="${(e) => this.showMoreInfo(config.option1)}">
             ${ option1 ? html`${option1.attributes.friendly_name} ${option1.state} ${option1.attributes.unit_of_measurement}` : ''}
-          </div)
+          </div>
        </div>
       ` : ''}
       ${((showSun && sun !== undefined) || (typeof uv_index !== 'undefined' && uv_index !== undefined)) ? html`
@@ -1286,7 +1287,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
           ` : ''}
           <div class="option2" @click="${(e) => this.showMoreInfo(config.option2)}">
             ${ option2 ? html`${option2.attributes.friendly_name} ${option2.state} ${option2.attributes.unit_of_measurement}` : ''}
-          </div)
+          </div>
       </div>
       ` : ''}
       ${((showWindDirection && windDirection !== undefined) || (showWindSpeed && dWindSpeed !== undefined)) ? html`
@@ -1310,7 +1311,7 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
 	  ` : ''}
          <div class="option3" @click="${(e) => this.showMoreInfo(config.option3)}">
             ${ option3 ? html`${option3.attributes.friendly_name} ${option3.state} ${option3.attributes.unit_of_measurement}` : ''}
-          </div)
+          </div>
       </div>
       ` : ''}
     </div>

@@ -407,7 +407,7 @@ const locale = {
     'windy': 'Wietrznie',
     'windy-variant': 'Zmienny wiatr'
   },
-  nb: {
+  no: {
     'tempHi': 'Maksimumstemperatur',
     'tempLo': 'Minimumstemperatur',
     'precip': 'Nedbør',
