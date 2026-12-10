@@ -7,6 +7,7 @@
 Custom weather card with charts for Home Assistant. Fork of [mlamberts78/weather-chart-card](https://github.com/mlamberts78/weather-chart-card), updated to support `twice_daily` forecasts and optional extra sensors in the attributes section.
 
 Setting `number_of_forecasts` to a high number makes the forecast area horizontally scrollable, which is useful for hourly forecasts.
+<img width="672" height="695" alt="image" src="https://github.com/user-attachments/assets/040bcc53-9d7b-49ee-bcdb-dfd4ad46f975" />
 
 > This card uses the type `custom:htrn-weather-chart-card`, so it can be installed alongside the original.
 
