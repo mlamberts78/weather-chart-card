@@ -1,6 +1,6 @@
 {
   "name": "HTRN Weather Chart Card",
-  "filename": "htrn-weather-chart-card.zjs",
+  "filename": "htrn-weather-chart-card.js",
   "content_in_root": false,
   "render_readme": true
 }

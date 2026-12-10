@@ -13,6 +13,14 @@ import {Chart, registerables} from 'chart.js';
 import ChartDataLabels from 'chartjs-plugin-datalabels';
 Chart.register(...registerables, ChartDataLabels);
 
+// Claude 2026-12-09: unit tables replace the duplicated nested if/else conversion chains.
+// They also add kn, ft/s, kPa, mbar, psi, etc. so unknown units are no longer mislabelled.
+const SPEED_TO_MS = { 'km/h': 1 / 3.6, 'm/s': 1, 'mph': 0.44704, 'kn': 0.514444, 'ft/s': 0.3048 };
+const PRESSURE_TO_HPA = { 'hPa': 1, 'mbar': 1, 'cbar': 10, 'kPa': 10, 'Pa': 0.01, 'bar': 1000, 'mmHg': 1.33322, 'inHg': 33.8639, 'psi': 68.9476 };
+const PRESSURE_DECIMALS = { 'hPa': 0, 'mbar': 0, 'mmHg': 0, 'Pa': 0, 'cbar': 1, 'kPa': 1, 'inHg': 2, 'psi': 2, 'bar': 3 };
+// Claude 2026-12-09: language aliases (HA uses nb for Norwegian, the README documents no).
+const LANGUAGE_ALIASES = { 'no': 'nb', 'nn': 'nb' };
+
 class HTRNWeatherChartCard extends LitElement {
 
 static getConfigElement() {
@@ -52,15 +60,16 @@ static getStubConfig(hass, unusedEntities, allEntities) {
     forecast: {
       precipitation_type: 'rainfall',
       show_probability: false,
-      labels_font_size: '11',
-      precip_bar_size: '100',
+      // Claude 2026-12-09: numbers, not strings (string + 20 concatenated in measureCard)
+      labels_font_size: 11,
+      precip_bar_size: 100,
       style: 'style1',
       show_wind_forecast: true,
       condition_icons: true,
       round_temp: false,
       type: 'daily',
-      number_of_forecasts: '0', 
-      disable_animation: false, 
+      number_of_forecasts: 0,
+      disable_animation: false,
     },
   };
 }
@@ -120,10 +129,20 @@ setConfig(config) {
       ...config.forecast,
     },
     units: {
-      pressure: 'hPa',
+      // Claude 2026-12-09: no forced 'hPa' default. Without a configured unit the card now follows
+      // the weather entity (HA's unit system), as the README documents (default: none).
       ...config.units,
     }
   };
+
+  // Claude 2026-12-09: coerce numeric options. The visual editor and getStubConfig stored strings,
+  // and "11" + 20 === "1120" broke the auto item count in measureCard().
+  const numericDefaults = { labels_font_size: 11, chart_height: 180, precip_bar_size: 100, number_of_forecasts: 0 };
+  Object.keys(numericDefaults).forEach((key) => {
+    const raw = cardConfig.forecast[key];
+    const num = (raw === '' || raw === null || raw === undefined) ? NaN : Number(raw);
+    cardConfig.forecast[key] = isNaN(num) ? numericDefaults[key] : num;
+  });
 
   cardConfig.units.speed = config.speed ? config.speed : cardConfig.units.speed;
 
@@ -141,33 +160,53 @@ set hass(hass) {
   this._hass = hass;
   this.language = this.config.locale || hass.selectedLanguage || hass.language;
   this.sun = 'sun.sun' in hass.states ? hass.states['sun.sun'] : null;
-  this.unitSpeed = this.config.units.speed ? this.config.units.speed : this.weather && this.weather.attributes.wind_speed_unit;
-  this.unitPressure = this.config.units.pressure ? this.config.units.pressure : this.weather && this.weather.attributes.pressure_unit;
-  this.unitVisibility = this.config.units.visibility ? this.config.units.visibility : this.weather && this.weather.attributes.visibility_unit;
   this.weather = this.config.entity in hass.states
     ? hass.states[this.config.entity]
     : null;
   if (!this.weather || this.weather.state == "unavailable") {
     this.weather = null;
   }
+
+  // Claude 2026-12-09: units are now derived AFTER this.weather is refreshed. Previously they were
+  // computed from the previous update's weather object (one update stale, undefined on first run).
+  const attrs = this.weather ? this.weather.attributes : {};
+  const srcSpeed = attrs.wind_speed_unit;
+  const wantSpeed = this.config.units.speed || srcSpeed;
+  const canConvertSpeed = wantSpeed === srcSpeed ||
+    (SPEED_TO_MS[srcSpeed] && (wantSpeed === 'Bft' || SPEED_TO_MS[wantSpeed]));
+  this.unitSpeed = canConvertSpeed ? wantSpeed : srcSpeed;
+  const srcPressure = attrs.pressure_unit;
+  const wantPressure = this.config.units.pressure || srcPressure;
+  const canConvertPressure = wantPressure === srcPressure ||
+    (PRESSURE_TO_HPA[srcPressure] && PRESSURE_TO_HPA[wantPressure]);
+  this.unitPressure = canConvertPressure ? wantPressure : srcPressure;
+  this.unitVisibility = this.config.units.visibility ? this.config.units.visibility : attrs.visibility_unit;
+
   if (this.weather) {
-    this.temperature = this.config.temp ? hass.states[this.config.temp].state : this.weather.attributes.temperature;
-    this.humidity = this.config.humid ? hass.states[this.config.humid].state : this.weather.attributes.humidity;
-    this.pressure = this.config.press ? hass.states[this.config.press].state : this.weather.attributes.pressure;
-    this.uv_index = this.config.uv ? hass.states[this.config.uv].state : this.weather.attributes.uv_index;
-    this.windSpeed = this.config.windspeed ? hass.states[this.config.windspeed].state : this.weather.attributes.wind_speed;
-    this.dew_point = this.config.dew_point ? hass.states[this.config.dew_point].state : this.weather.attributes.dew_point;
-    this.wind_gust_speed = this.config.wind_gust_speed ? hass.states[this.config.wind_gust_speed].state : this.weather.attributes.wind_gust_speed;
-    this.visibility = this.config.visibility ? hass.states[this.config.visibility].state : this.weather.attributes.visibility;
+    // Claude 2026-12-09: a configured sensor that is missing no longer throws; it falls back to the weather attribute.
+    this.temperature = this._sensorState(hass, this.config.temp, attrs.temperature);
+    this.humidity = this._sensorState(hass, this.config.humid, attrs.humidity);
+    this.pressure = this._sensorState(hass, this.config.press, attrs.pressure);
+    this.uv_index = this._sensorState(hass, this.config.uv, attrs.uv_index);
+    this.windSpeed = this._sensorState(hass, this.config.windspeed, attrs.wind_speed);
+    this.dew_point = this._sensorState(hass, this.config.dew_point, attrs.dew_point);
+    this.wind_gust_speed = this._sensorState(hass, this.config.wind_gust_speed, attrs.wind_gust_speed);
+    this.visibility = this._sensorState(hass, this.config.visibility, attrs.visibility);
 
     if (this.config.winddir && hass.states[this.config.winddir] && hass.states[this.config.winddir].state !== undefined) {
       this.windDirection = parseFloat(hass.states[this.config.winddir].state);
     } else {
-      this.windDirection = this.weather.attributes.wind_bearing;
+      this.windDirection = attrs.wind_bearing;
     }
 
-    this.feels_like = this.config.feels_like && hass.states[this.config.feels_like] ? hass.states[this.config.feels_like].state : this.weather.attributes.apparent_temperature;
-    this.description = this.config.description && hass.states[this.config.description] ? hass.states[this.config.description].attributes.forecast[0].detailed_description : this.weather.attributes.description;
+    this.feels_like = this._sensorState(hass, this.config.feels_like, attrs.apparent_temperature);
+
+    // Claude 2026-12-09: guard the description sensor's forecast attribute instead of assuming it exists.
+    const descEntity = this.config.description ? hass.states[this.config.description] : null;
+    const descForecast = descEntity && descEntity.attributes ? descEntity.attributes.forecast : null;
+    this.description = descForecast && descForecast[0] && descForecast[0].detailed_description
+      ? descForecast[0].detailed_description
+      : attrs.description;
 
     this.option1 = this.config.option1 in hass.states ? hass.states[this.config.option1] : null;
     this.option2 = this.config.option2 in hass.states ? hass.states[this.config.option2] : null;
@@ -179,9 +218,42 @@ set hass(hass) {
   }
 }
 
-subscribeForecastEvents() {
-  this.config.forecast.type || 'daily';
+// Claude 2026-12-09: returns the state of a configured sensor entity, or the fallback when it is
+// not configured or does not exist.
+_sensorState(hass, entityId, fallback) {
+  if (entityId && hass.states[entityId]) {
+    return hass.states[entityId].state;
+  }
+  return fallback;
+}
 
+// Claude 2026-12-09: only re-render when something this card displays has changed. _hass changes on
+// every state change anywhere in Home Assistant, which re-rendered the whole card each time.
+shouldUpdate(changedProps) {
+  if (changedProps.size !== 1 || !changedProps.has('_hass')) {
+    return true;
+  }
+  const oldHass = changedProps.get('_hass');
+  const newHass = this._hass;
+  if (!oldHass || !newHass || !this.config) {
+    return true;
+  }
+  if (this.config.show_last_changed) {
+    return true;
+  }
+  if (oldHass.config !== newHass.config ||
+      oldHass.language !== newHass.language ||
+      oldHass.selectedLanguage !== newHass.selectedLanguage) {
+    return true;
+  }
+  const c = this.config;
+  const ids = ['sun.sun', c.entity, c.temp, c.humid, c.press, c.uv, c.windspeed, c.winddir,
+    c.dew_point, c.wind_gust_speed, c.visibility, c.feels_like, c.description,
+    c.option1, c.option2, c.option3];
+  return ids.some((id) => id && oldHass.states[id] !== newHass.states[id]);
+}
+
+subscribeForecastEvents() {
   //const feature = isHourly ? WeatherEntityFeature.FORECAST_HOURLY : WeatherEntityFeature.FORECAST_DAILY;
   //if (!this.supportsFeature(feature)) {
   //  console.error(`Weather entity "${this.config.entity}" does not support ${isHourly ? 'hourly' : 'daily'} forecasts.`);
@@ -199,6 +271,26 @@ subscribeForecastEvents() {
     forecast_type: this.config.forecast.type,
     entity_id: this.config.entity,
   });
+  // Claude 2026-12-09: surface subscription failures (e.g. forecast type not supported by the entity)
+  // instead of leaving an unhandled promise rejection.
+  this.forecastSubscriber.catch((err) => {
+    console.error(`htrn-weather-chart-card: forecast subscription failed for ${this.config.entity} (${this.config.forecast.type})`, err);
+  });
+}
+
+// Claude 2026-12-09: unsubscribe and clear the stored promise so the card can resubscribe later.
+// Previously the promise was kept, so after a disconnect/reconnect (edit mode, view change)
+// set hass() saw a truthy subscriber and never resubscribed, leaving the forecast stale.
+_unsubscribeForecast() {
+  const sub = this.forecastSubscriber;
+  this.forecastSubscriber = null;
+  if (sub) {
+    Promise.resolve(sub).then((unsub) => {
+      if (typeof unsub === 'function') {
+        unsub();
+      }
+    }).catch(() => {});
+  }
 }
 
   supportsFeature(feature) {
@@ -216,6 +308,28 @@ subscribeForecastEvents() {
     if (!this.resizeInitialized) {
       this.delayedAttachResizeObserver();
     }
+    // Claude 2026-12-09: restore everything disconnectedCallback tears down.
+    if (this._hass && this.weather && !this.forecastSubscriber) {
+      this.subscribeForecastEvents();
+    }
+    if (this.config && this.config.autoscroll) {
+      this.autoscroll();
+    }
+    this._startClock();
+  }
+
+  // Claude 2026-12-09: a single clock timer, started/stopped here instead of a new setInterval on every render.
+  _startClock() {
+    if (this._clockFn && !this._clockTimer) {
+      this._clockTimer = setInterval(() => this._clockFn(), 1000);
+    }
+  }
+
+  _stopClock() {
+    if (this._clockTimer) {
+      clearInterval(this._clockTimer);
+      this._clockTimer = null;
+    }
   }
 
   delayedAttachResizeObserver() {
@@ -228,31 +342,50 @@ subscribeForecastEvents() {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.detachResizeObserver();
-    if (this.forecastSubscriber) {
-      this.forecastSubscriber.then((unsub) => unsub());
-    }
+    // Claude 2026-12-09: clear the subscription (see _unsubscribeForecast) and stop the timers.
+    this._unsubscribeForecast();
+    this.cancelAutoscroll();
+    this._stopClock();
   }
 
   attachResizeObserver() {
+    // Claude 2026-12-09: throttle to one measure per animation frame; every resize tick used to
+    // destroy and rebuild the chart.
     this.resizeObserver = new ResizeObserver(() => {
-      this.measureCard();
+      if (this._resizeFrame) {
+        cancelAnimationFrame(this._resizeFrame);
+      }
+      this._resizeFrame = requestAnimationFrame(() => {
+        this._resizeFrame = null;
+        this.measureCard();
+      });
     });
     const card = this.shadowRoot.querySelector('ha-card');
     if (card) {
       this.resizeObserver.observe(card);
+      this._observedCard = card;
     }
   }
 
   detachResizeObserver() {
+    if (this._resizeFrame) {
+      cancelAnimationFrame(this._resizeFrame);
+      this._resizeFrame = null;
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
       this.resizeInitialized = false;
+      this._observedCard = null;
     }
   }
 
 measureCard() {
   const hacard = this.shadowRoot.querySelector('ha-card');
+  // Claude 2026-12-09: ha-card does not exist before the first full render.
+  if (!hacard) {
+    return;
+  }
   const card = hacard.querySelector('.forecast-container');
   let fontSize = this.config.forecast.labels_font_size;
   const numberOfForecasts = this.config.forecast.number_of_forecasts || 0;
@@ -287,14 +420,30 @@ measureCard() {
   this.drawChart();
 }
 
-ll(key) {
-  const lang = this.config.locale || this.language || 'en';
-  const dict = translations[lang] || translations[lang.split('-')[0]] || translations.en;
-  return dict[key] || translations.en[key] || key;
+ll(str) {
+  const selectedLocale = this.config.locale || this.language || 'en';
+  // Claude 2026-12-09: unknown language codes (en-GB, pt-BR, zh-Hans, tr ...) used to throw a TypeError.
+  // Fall back to the base language, then English.
+  const baseLocale = String(selectedLocale).split('-')[0];
+  const dictionary = locale[selectedLocale]
+    || locale[LANGUAGE_ALIASES[selectedLocale]]
+    || locale[baseLocale]
+    || locale[LANGUAGE_ALIASES[baseLocale]]
+    || locale.en;
+  return dictionary[str] || locale.en[str] || str;
 }
 
 getCardSize() {
   return 4;
+}
+
+// Claude 2026-12-09: sizing hints for the sections dashboard layout (getCardSize only serves masonry).
+getGridOptions() {
+  return {
+    columns: 12,
+    rows: 'auto',
+    min_columns: 6,
+  };
 }
 
 getUnit(unit) {
@@ -368,23 +517,15 @@ getWindDir(deg) {
   }
 }
 
-calculateBeaufortScale(windSpeed) {
-  const unitConversion = {
-    'km/h': 1,
-    'm/s': 3.6,
-    'mph': 1.60934,
-  };
-
-  if (!this.weather || !this.weather.attributes.wind_speed_unit) {
-    throw new Error('wind_speed_unit not available in weather attributes.');
+calculateBeaufortScale(windSpeed, fromUnit) {
+  // Claude 2026-12-09: takes the source unit and no longer throws (an exception here broke the whole render
+  // for knots, ft/s, etc.). Returns undefined when the unit is unknown.
+  const unit = fromUnit || (this.weather && this.weather.attributes.wind_speed_unit);
+  const factor = SPEED_TO_MS[unit];
+  if (typeof factor !== 'number') {
+    return undefined;
   }
-
-  const wind_speed_unit = this.weather.attributes.wind_speed_unit;
-  const conversionFactor = unitConversion[wind_speed_unit];
-
-  if (typeof conversionFactor !== 'number') {
-    throw new Error(`Unknown wind_speed_unit: ${wind_speed_unit}`);
-  }
+  const conversionFactor = factor * 3.6;
 
   const windSpeedInKmPerHour = windSpeed * conversionFactor;
 
@@ -401,6 +542,64 @@ calculateBeaufortScale(windSpeed) {
   else if (windSpeedInKmPerHour < 103) return 10;
   else if (windSpeedInKmPerHour < 118) return 11;
   else return 12;
+}
+
+// Claude 2026-12-09: single speed/pressure conversion helpers used by the attributes and wind forecast.
+convertSpeed(value, fromUnit, toUnit) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const n = Number(value);
+  if (isNaN(n)) {
+    return value;
+  }
+  if (!toUnit || toUnit === fromUnit) {
+    return Math.round(n);
+  }
+  if (toUnit === 'Bft') {
+    return this.calculateBeaufortScale(n, fromUnit);
+  }
+  const from = SPEED_TO_MS[fromUnit];
+  const to = SPEED_TO_MS[toUnit];
+  if (!from || !to) {
+    return Math.round(n);
+  }
+  return Math.round(n * from / to);
+}
+
+convertPressure(value, fromUnit, toUnit) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const n = Number(value);
+  if (isNaN(n)) {
+    return value;
+  }
+  const target = toUnit || fromUnit;
+  const from = PRESSURE_TO_HPA[fromUnit];
+  const to = PRESSURE_TO_HPA[target];
+  const result = (target === fromUnit || !from || !to) ? n : n * from / to;
+  const decimals = PRESSURE_DECIMALS[target];
+  return decimals === undefined ? result : result.toFixed(decimals);
+}
+
+// Claude 2026-12-09: show the unit as given when the locale file has no label for it (kn, kPa, psi ...).
+unitLabel(unit) {
+  return this.ll('units')[unit] || unit || '';
+}
+
+// Claude 2026-12-09: forecasts actually displayed. Filtering (autoscroll) now happens BEFORE slicing and is
+// shared by the chart, condition icons and wind row. Before, the chart skipped old items but
+// the icons/wind rows and the label callbacks (data.forecast[dataIndex]) did not, so with
+// autoscroll the probability/precipitation labels and tooltips pointed at the wrong period.
+_displayForecasts() {
+  let list = this.forecasts ? this.forecasts.slice() : [];
+  if (this.config.autoscroll) {
+    const cutoff = (this.config.forecast.type === 'hourly' ? 1 : 24) * 60 * 60 * 1000;
+    const now = new Date();
+    list = list.filter((d) => now - new Date(d.datetime) <= cutoff);
+  }
+  return list.slice(0, this.forecastItems);
 }
 
 async firstUpdated(changedProperties) {
@@ -426,10 +625,9 @@ async updated(changedProperties) {
     const autoscrollChanged = oldConfig && this.config.autoscroll !== oldConfig.autoscroll;
 
     if (entityChanged || forecastTypeChanged) {
-      if (this.forecastSubscriber && typeof this.forecastSubscriber === 'function') {
-        this.forecastSubscriber();
-      }
-
+      // Claude 2026-12-09: forecastSubscriber is a Promise, so the old typeof === 'function' check never
+      // unsubscribed and the old subscription kept running alongside the new one.
+      this._unsubscribeForecast();
       this.subscribeForecastEvents();
     }
 
@@ -438,7 +636,8 @@ async updated(changedProperties) {
     }
 
     if (autoscrollChanged) {
-      if (!this.config.autoscroll) {
+      // Claude 2026-12-09: condition was inverted (turning autoscroll on cancelled it, off started it).
+      if (this.config.autoscroll) {
         this.autoscroll();
       } else {
         this.cancelAutoscroll();
@@ -448,6 +647,14 @@ async updated(changedProperties) {
 
   if (changedProperties.has('weather')) {
     this.updateChart();
+  }
+
+  // Claude 2026-12-09: ha-card is replaced when the entity goes unavailable and returns; re-observe the new node.
+  const haCard = this.shadowRoot.querySelector('ha-card');
+  if (this.resizeObserver && haCard && haCard !== this._observedCard) {
+    this.resizeObserver.disconnect();
+    this.resizeObserver.observe(haCard);
+    this._observedCard = haCard;
   }
 }
 
@@ -467,8 +674,9 @@ autoscroll() {
     );
     this.autoscrollTimeout = setTimeout(() => {
       this.autoscrollTimeout = null;
-      this.updateChart();
-      //drawChartOncePerHour();
+      // Claude 2026-12-09: redraw instead of updateChart(); updateChart left the label/tooltip callbacks
+      // pointing at the previous hour's data.
+      this.drawChart();
       updateChartOncePerHour();
     }, nextHour - now);
   };
@@ -479,6 +687,8 @@ autoscroll() {
 cancelAutoscroll() {
   if (this.autoscrollTimeout) {
     clearTimeout(this.autoscrollTimeout);
+    // Claude 2026-12-09: clear the handle so autoscroll() can be started again.
+    this.autoscrollTimeout = null;
   }
 }
 
@@ -503,6 +713,7 @@ drawChart({ config, language, weather, forecastItems } = this) {
   var precipUnit = lengthUnit === 'km' ? this.ll('units')['mm'] : this.ll('units')['in'];
   
   const data = this.computeForecastData();
+  const allTemps = data.tempHigh.concat(data.tempLow).filter((v) => v != null);
 
   var style = getComputedStyle(document.body);
   var backgroundColor = style.getPropertyValue('--card-background-color');
@@ -566,7 +777,8 @@ drawChart({ config, language, weather, forecastItems } = this) {
       categoryPercentage: 1.0,
       datalabels: {
         display: function (context) {
-          return context.dataset.data[context.dataIndex] > 0 ? 'true' : false;
+          // Claude 2026-12-09: return a real boolean instead of the string 'true'
+          return context.dataset.data[context.dataIndex] > 0;
         },
       formatter: function (value, context) {
         const precipitationType = config.forecast.precipitation_type;
@@ -711,8 +923,9 @@ drawChart({ config, language, weather, forecastItems } = this) {
         TempAxis: {
           position: 'left',
           beginAtZero: false,
-          suggestedMin: Math.min(...data.tempHigh.filter(v=>v!=null), ...data.tempLow.filter(v=>v!=null)) - 5,
-          suggestedMax: Math.max(...data.tempHigh.filter(v=>v!=null), ...data.tempLow.filter(v=>v!=null)) + 3,
+          // Claude 2026-12-09: Math.min()/Math.max() of an empty list is +/-Infinity; leave the bounds unset then.
+          suggestedMin: allTemps.length ? Math.min(...allTemps) - 5 : undefined,
+          suggestedMax: allTemps.length ? Math.max(...allTemps) + 3 : undefined,
           grid: {
             display: false,
             drawTicks: false,
@@ -789,7 +1002,8 @@ drawChart({ config, language, weather, forecastItems } = this) {
 }
 
 computeForecastData({ config, forecastItems } = this) {
-  var forecast = this.forecasts ? this.forecasts.slice(0, forecastItems) : [];
+  // Claude 2026-12-09: filter-then-slice via _displayForecasts() so forecast[] stays index-aligned with the chart data.
+  var forecast = this._displayForecasts();
   var roundTemp = config.forecast.round_temp == true;
   var dateTime = [];
   var tempHigh = [];
@@ -798,20 +1012,16 @@ computeForecastData({ config, forecastItems } = this) {
 
   for (var i = 0; i < forecast.length; i++) {
     var d = forecast[i];
-    if (config.autoscroll) {
-      const cutoff = (config.forecast.type === 'hourly' ? 1 : 24) * 60 * 60 * 1000;
-      if (new Date() - new Date(d.datetime) > cutoff) {
-        continue;
-      }
-    }
     if (config.forecast.type === 'twice_daily' ) {
       dateTime.push(d.datetime);
-      if (d.is_daytime || this.mode == 'hourly') {
-        tempHigh.push(d.temperature);
+      // Claude 2026-12-09: round_temp now applies to twice_daily too; removed dead `this.mode` check (never set).
+      const temp = roundTemp && typeof d.temperature === 'number' ? Math.round(d.temperature) : d.temperature;
+      if (d.is_daytime) {
+        tempHigh.push(temp);
         tempLow.push(null);
       } else {
         tempHigh.push(null);
-        tempLow.push(d.temperature);
+        tempLow.push(temp);
       }
     } else {
       dateTime.push(d.datetime);
@@ -959,7 +1169,7 @@ updateChart({ forecasts, forecastChart } = this) {
         .attributes .option3 {
            cursor: pointer;
         }
-                .attributes .press {
+        .attributes .press {
            cursor: pointer;
         }
         .attributes .dew_point {
@@ -983,7 +1193,7 @@ updateChart({ forecasts, forecastChart } = this) {
         .chart-container {
           position: relative;
           height: ${config.forecast.chart_height}px;
-          //width: 450px;
+          /* Claude 2026-12-09: removed invalid // comment */
         }
         .forecast-container {
           max-width: 100%;
@@ -994,12 +1204,6 @@ updateChart({ forecasts, forecastChart } = this) {
           align-items: center;
           padding: 0px 10px 0px 10px;
           cursor: pointer;
-        }
-        .forecast-item {
-          //display: flex;
-          //flex-direction: column;
-          //align-items: center;
-          //margin: 1px;
         }
         .wind-details {
           display: flex;
@@ -1044,7 +1248,8 @@ updateChart({ forecasts, forecastChart } = this) {
         }
         .updated {
           font-size: 13px;
-          align-items: right;
+          /* Claude 2026-12-09: align-items: right is not a valid value; use text-align */
+          text-align: right;
           font-weight: 300;
           margin-bottom: 1px;
         }
@@ -1086,14 +1291,17 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
     roundedTemperature = Math.round(roundedTemperature * 10) / 10;
   }
 
+  // Claude 2026-12-09: feels-like of 0 was hidden by a truthiness check; the template now tests !isNaN().
   let roundedFeelsLike = parseFloat(feels_like);
   if (!isNaN(roundedFeelsLike) && roundedFeelsLike % 1 !== 0) {
     roundedFeelsLike = Math.round(roundedFeelsLike * 10) / 10;
   }
 
+  // Claude 2026-12-09: sun.sun may be missing (this.sun is null); treat that as daytime instead of throwing.
+  const sunState = sun ? sun.state : undefined;
   const iconHtml = config.animated_icons || config.icons
-    ? html`<img src="${this.getWeatherIcon(weather.state, sun.state)}" alt="">`
-    : html`<ha-icon icon="${this.getWeatherIcon(weather.state, sun.state)}"></ha-icon>`;
+    ? html`<img src="${this.getWeatherIcon(weather.state, sunState)}" alt="">`
+    : html`<ha-icon icon="${this.getWeatherIcon(weather.state, sunState)}"></ha-icon>`;
 
   const updateClock = () => {
     const currentDate = new Date();
@@ -1130,8 +1338,13 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
 
   updateClock();
 
+  // Claude 2026-12-09: was `setInterval(updateClock, 1000)` on every render, which leaked a new timer
+  // per hass update. Keep one timer that always runs the latest updateClock.
+  this._clockFn = updateClock;
   if (showTime) {
-    setInterval(updateClock, 1000);
+    this._startClock();
+  } else {
+    this._stopClock();
   }
 
   return html`
@@ -1142,7 +1355,7 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
           <div  class="temp" @click="${(e) => this.showMoreInfo(config.temp)}">
             ${showTemperature ? html`${roundedTemperature}<span>${this.getUnit('temperature')}</span>` : ''}
           </div>  
-          ${showFeelsLike && roundedFeelsLike ? html`
+          ${showFeelsLike && !isNaN(roundedFeelsLike) ? html`
             <div class="feels-like" @click="${(e) => this.showMoreInfo(config.feels_like)}">
               ${this.ll('feelsLike')}
               ${roundedFeelsLike}${this.getUnit('temperature')}
@@ -1174,63 +1387,15 @@ renderMain({ config, sun, weather, temperature, feels_like, description } = this
 }
 
 renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, language, uv_index, dew_point, wind_gust_speed, visibility, option1, option2, option3 } = this) {
-  let dWindSpeed = windSpeed;
-  let dPressure = pressure;
-  let dhumidity = Number(humidity).toFixed(0);
-  let dDewpoint = Number(dew_point).toFixed(1);
-
-  if (this.unitSpeed !== this.weather.attributes.wind_speed_unit) {
-    if (this.unitSpeed === 'm/s') {
-      if (this.weather.attributes.wind_speed_unit === 'km/h') {
-        dWindSpeed = Math.round(windSpeed * 1000 / 3600);
-      } else if (this.weather.attributes.wind_speed_unit === 'mph') {
-        dWindSpeed = Math.round(windSpeed * 0.44704);
-      }
-    } else if (this.unitSpeed === 'km/h') {
-      if (this.weather.attributes.wind_speed_unit === 'm/s') {
-        dWindSpeed = Math.round(windSpeed * 3.6);
-      } else if (this.weather.attributes.wind_speed_unit === 'mph') {
-        dWindSpeed = Math.round(windSpeed * 1.60934);
-      }
-    } else if (this.unitSpeed === 'mph') {
-      if (this.weather.attributes.wind_speed_unit === 'm/s') {
-        dWindSpeed = Math.round(windSpeed / 0.44704);
-      } else if (this.weather.attributes.wind_speed_unit === 'km/h') {
-        dWindSpeed = Math.round(windSpeed / 1.60934);
-      }
-    } else if (this.unitSpeed === 'Bft') {
-      dWindSpeed = this.calculateBeaufortScale(windSpeed);
-    }
-  } else {
-    dWindSpeed = Math.round(dWindSpeed);
-  }
-
-  if (this.unitPressure !== this.weather.attributes.pressure_unit) {
-    if (this.unitPressure === 'mmHg') {
-      if (this.weather.attributes.pressure_unit === 'hPa') {
-        dPressure = Math.round(pressure * 0.75006);
-      } else if (this.weather.attributes.pressure_unit === 'inHg') {
-        dPressure = Math.round(pressure * 25.4);
-      }
-    } else if (this.unitPressure === 'hPa') {
-      if (this.weather.attributes.pressure_unit === 'mmHg') {
-        dPressure = Math.round(pressure / 0.75006);
-      } else if (this.weather.attributes.pressure_unit === 'inHg') {
-        dPressure = Math.round(pressure * 33.8639);
-      }
-    } else if (this.unitPressure === 'inHg') {
-      if (this.weather.attributes.pressure_unit === 'mmHg') {
-        dPressure = pressure / 25.4;
-      } else if (this.weather.attributes.pressure_unit === 'hPa') {
-        dPressure = pressure / 33.8639;
-      }
-      dPressure = dPressure.toFixed(2);
-    }
-  } else {
-    if (this.unitPressure === 'hPa' || this.unitPressure === 'mmHg') {
-      dPressure = Math.round(dPressure);
-    }
-  }
+  // Claude 2026-12-09: conversion goes through convertSpeed()/convertPressure() (unit tables) instead of the
+  // nested if/else chain. Gust speed is now converted too (it used to be shown in the source
+  // unit but labelled with the target unit).
+  const weatherAttrs = this.weather.attributes;
+  const dWindSpeed = this.convertSpeed(windSpeed, weatherAttrs.wind_speed_unit, this.unitSpeed);
+  const dGustSpeed = this.convertSpeed(wind_gust_speed, weatherAttrs.wind_speed_unit, this.unitSpeed);
+  const dPressure = this.convertPressure(pressure, weatherAttrs.pressure_unit, this.unitPressure);
+  const dhumidity = Number(humidity).toFixed(0);
+  const dDewpoint = Number(dew_point).toFixed(1);
 
   if (config.show_attributes == false)
     return html``;
@@ -1244,9 +1409,12 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
   const showWindgustspeed = config.show_wind_gust_speed == true;
   const showVisibility = config.show_visibility == true;
 
+  // Claude 2026-12-09: the option1/2/3 divs are now only rendered when the entity exists, their column is
+  // shown when the option is set (before, option1 needed humidity/pressure/dew point/visibility),
+  // and the malformed closing tags `</div)` are fixed.
   return html`
     <div class="attributes">
-      ${((showHumidity && humidity !== undefined) || (showPressure && dPressure !== undefined) || (showDewpoint && dew_point !== undefined) || (showVisibility && visibility !== undefined)) ? html`
+      ${((showHumidity && humidity !== undefined) || (showPressure && dPressure !== undefined) || (showDewpoint && dew_point !== undefined) || (showVisibility && visibility !== undefined) || option1) ? html`
         <div>
           ${showHumidity && humidity !== undefined ? html`
           <div class="humidity" @click="${(e) => this.showMoreInfo(config.humid)}">
@@ -1255,64 +1423,70 @@ renderAttributes({ config, humidity, pressure, windSpeed, windDirection, sun, la
           ` : ''}
           ${showPressure && dPressure !== undefined ? html`
           <div class="press" @click="${(e) => this.showMoreInfo(config.press)}">
-            <ha-icon icon="hass:gauge"></ha-icon> ${dPressure} ${this.ll('units')[this.unitPressure]} <br>
+            <ha-icon icon="hass:gauge"></ha-icon> ${dPressure} ${this.unitLabel(this.unitPressure)} <br>
           </div>
           ` : ''}
           ${showDewpoint && dew_point !== undefined ? html`
           <div class="dew_point" @click="${(e) => this.showMoreInfo(config.dew_point)}">
             <ha-icon icon="hass:thermometer-water"></ha-icon> ${dDewpoint} ${this.weather.attributes.temperature_unit} <br>
           </div>
-	  ` : ''}
+          ` : ''}
           ${showVisibility && visibility !== undefined ? html`
           <div class="visibility" @click="${(e) => this.showMoreInfo(config.visibility)}">
             <ha-icon icon="hass:eye"></ha-icon> ${visibility} ${this.weather.attributes.visibility_unit} <br>
           </div>
-	  ` : ''}
+          ` : ''}
+          ${option1 ? html`
           <div class="option1" @click="${(e) => this.showMoreInfo(config.option1)}">
-            ${ option1 ? html`${option1.attributes.friendly_name} ${option1.state} ${option1.attributes.unit_of_measurement}` : ''}
+            ${option1.attributes.friendly_name} ${option1.state} ${option1.attributes.unit_of_measurement}
           </div>
-       </div>
+          ` : ''}
+        </div>
       ` : ''}
-      ${((showSun && sun !== undefined) || (typeof uv_index !== 'undefined' && uv_index !== undefined)) ? html`
+      ${((showSun && sun) || (typeof uv_index !== 'undefined' && uv_index !== undefined) || option2) ? html`
         <div>
           ${typeof uv_index !== 'undefined' && uv_index !== undefined ? html`
             <div class="uv" @click="${(e) => this.showMoreInfo(config.uv)}">
               <ha-icon icon="hass:white-balance-sunny"></ha-icon> UV: ${Math.round(uv_index * 10) / 10}
             </div>
           ` : ''}
-          ${showSun && sun !== undefined ? html`
+          ${showSun && sun ? html`
             <div>
               ${this.renderSun({ sun, language })}
             </div>
           ` : ''}
+          ${option2 ? html`
           <div class="option2" @click="${(e) => this.showMoreInfo(config.option2)}">
-            ${ option2 ? html`${option2.attributes.friendly_name} ${option2.state} ${option2.attributes.unit_of_measurement}` : ''}
+            ${option2.attributes.friendly_name} ${option2.state} ${option2.attributes.unit_of_measurement}
           </div>
-      </div>
+          ` : ''}
+        </div>
       ` : ''}
-      ${((showWindDirection && windDirection !== undefined) || (showWindSpeed && dWindSpeed !== undefined)) ? html`
+      ${((showWindDirection && windDirection !== undefined) || (showWindSpeed && dWindSpeed !== undefined) || (showWindgustspeed && dGustSpeed !== undefined) || option3) ? html`
         <div>
           ${showWindDirection && windDirection !== undefined ? html`
            <div class="winddir" @click="${(e) => this.showMoreInfo(config.winddir)}">
             <ha-icon icon="hass:${this.getWindDirIcon(windDirection)}"></ha-icon> ${this.getWindDir(windDirection)} <br>
           </div>
-	  ` : ''}
+          ` : ''}
           ${showWindSpeed && dWindSpeed !== undefined ? html`
            <div class="windspeed" @click="${(e) => this.showMoreInfo(config.windspeed)}">
             <ha-icon icon="hass:weather-windy"></ha-icon>
-            ${dWindSpeed} ${this.ll('units')[this.unitSpeed]} <br>
+            ${dWindSpeed} ${this.unitLabel(this.unitSpeed)} <br>
            </div>
-	  ` : ''}
-          ${showWindgustspeed && wind_gust_speed !== undefined ? html`
+          ` : ''}
+          ${showWindgustspeed && dGustSpeed !== undefined ? html`
            <div class="wind_gust_speed" @click="${(e) => this.showMoreInfo(config.wind_gust_speed)}">
             <ha-icon icon="hass:weather-windy-variant"></ha-icon>
-            ${wind_gust_speed} ${this.ll('units')[this.unitSpeed]} <br>
+            ${dGustSpeed} ${this.unitLabel(this.unitSpeed)} <br>
            </div>
-	  ` : ''}
-         <div class="option3" @click="${(e) => this.showMoreInfo(config.option3)}">
-            ${ option3 ? html`${option3.attributes.friendly_name} ${option3.state} ${option3.attributes.unit_of_measurement}` : ''}
+          ` : ''}
+          ${option3 ? html`
+          <div class="option3" @click="${(e) => this.showMoreInfo(config.option3)}">
+            ${option3.attributes.friendly_name} ${option3.state} ${option3.attributes.unit_of_measurement}
           </div>
-      </div>
+          ` : ''}
+        </div>
       ` : ''}
     </div>
 `;
@@ -1339,7 +1513,8 @@ renderSun({ sun, language, config } = this) {
 }
 
 renderForecastConditionIcons({ config, forecastItems, sun } = this) {
-  const forecast = this.forecasts ? this.forecasts.slice(0, forecastItems) : [];
+  // Claude 2026-12-09: shared, autoscroll-aware list so the icons line up with the chart columns.
+  const forecast = this._displayForecasts();
 
   if (config.forecast.condition_icons === false) {
     return html``;
@@ -1349,8 +1524,9 @@ renderForecastConditionIcons({ config, forecastItems, sun } = this) {
     <div class="conditions" @click="${(e) => this.showMoreInfo(config.entity)}">
       ${forecast.map((item) => {
         const forecastTime = new Date(item.datetime);
-        const sunriseTime = new Date(sun.attributes.next_rising);
-        const sunsetTime = new Date(sun.attributes.next_setting);
+        // Claude 2026-12-09: without a sun.sun entity there is no sunrise/sunset; treat every period as daytime.
+        const sunriseTime = new Date(sun ? sun.attributes.next_rising : 0);
+        const sunsetTime = new Date(sun ? sun.attributes.next_setting : 0);
 
         // Adjust sunrise and sunset times to match the date of forecastTime
         const adjustedSunriseTime = new Date(forecastTime);
@@ -1365,7 +1541,7 @@ renderForecastConditionIcons({ config, forecastItems, sun } = this) {
 
         let isDayTime;
 
-        if (config.forecast.type === 'daily') {
+        if (!sun || config.forecast.type === 'daily') {
           // For daily forecast, assume it's day time
           isDayTime = true;
         } else {
@@ -1384,7 +1560,7 @@ renderForecastConditionIcons({ config, forecastItems, sun } = this) {
             `${this.config.icons}${weatherIcons[condition]}.svg`;
           iconHtml = html`<img class="icon" src="${iconSrc}" alt="">`;
         } else {
-          iconHtml = html`<ha-icon icon="${this.getWeatherIcon(condition, sun.state)}"></ha-icon>`;
+          iconHtml = html`<ha-icon icon="${this.getWeatherIcon(condition, sun ? sun.state : undefined)}"></ha-icon>`;
         }
 
         return html`
@@ -1404,48 +1580,23 @@ renderWind({ config, weather, windSpeed, windDirection, forecastItems } = this) 
     return html``;
   }
 
-  const forecast = this.forecasts ? this.forecasts.slice(0, forecastItems) : [];
+  // Claude 2026-12-09: shared, autoscroll-aware list (see _displayForecasts) and the shared convertSpeed() helper.
+  // A forecast item without wind_speed now renders blank instead of NaN.
+  const forecast = this._displayForecasts();
+  const sourceUnit = this.weather.attributes.wind_speed_unit;
 
   return html`
     <div class="wind-details" @click="${(e) => this.showMoreInfo(config.entity)}">
-      ${showWindForecast ? html`
-        ${forecast.map((item) => {
-          let dWindSpeed = item.wind_speed;
+      ${forecast.map((item) => {
+        const dWindSpeed = this.convertSpeed(item.wind_speed, sourceUnit, this.unitSpeed);
 
-          if (this.unitSpeed !== this.weather.attributes.wind_speed_unit) {
-            if (this.unitSpeed === 'm/s') {
-              if (this.weather.attributes.wind_speed_unit === 'km/h') {
-                dWindSpeed = Math.round(item.wind_speed * 1000 / 3600);
-              } else if (this.weather.attributes.wind_speed_unit === 'mph') {
-                dWindSpeed = Math.round(item.wind_speed * 0.44704);
-              }
-            } else if (this.unitSpeed === 'km/h') {
-              if (this.weather.attributes.wind_speed_unit === 'm/s') {
-                dWindSpeed = Math.round(item.wind_speed * 3.6);
-              } else if (this.weather.attributes.wind_speed_unit === 'mph') {
-                dWindSpeed = Math.round(item.wind_speed * 1.60934);
-              }
-            } else if (this.unitSpeed === 'mph') {
-              if (this.weather.attributes.wind_speed_unit === 'm/s') {
-                dWindSpeed = Math.round(item.wind_speed / 0.44704);
-              } else if (this.weather.attributes.wind_speed_unit === 'km/h') {
-                dWindSpeed = Math.round(item.wind_speed / 1.60934);
-              }
-            } else if (this.unitSpeed === 'Bft') {
-              dWindSpeed = this.calculateBeaufortScale(item.wind_speed);
-            }
-          } else {
-            dWindSpeed = Math.round(dWindSpeed);
-          }
-
-          return html`
-            <div class="wind-detail">
-              <ha-icon class="wind-icon" icon="hass:${this.getWindDirIcon(item.wind_bearing)}"></ha-icon>
-              <span class="wind-speed">${dWindSpeed}</span>
-            </div>
-          `;
-        })}
-      ` : ''}
+        return html`
+          <div class="wind-detail">
+            <ha-icon class="wind-icon" icon="hass:${this.getWindDirIcon(item.wind_bearing)}"></ha-icon>
+            <span class="wind-speed">${dWindSpeed}</span>
+          </div>
+        `;
+      })}
     </div>
   `;
 }
@@ -1500,7 +1651,9 @@ renderLastUpdated() {
   }
 
   showMoreInfo(entity) {
-    this._fire('hass-more-info', { entityId: entity });
+    // Claude 2026-12-09: fall back to the weather entity when the clicked item has no dedicated sensor
+    // configured (it used to fire more-info with entityId undefined, which did nothing).
+    this._fire('hass-more-info', { entityId: entity || this.config.entity });
   }
 }
 
